@@ -29,7 +29,7 @@ while ( my $line = <$fh> ) {
     if ($in_test) { $test{$module} = $version }
     else {
         $runtime{$module} = $version;
-        push @runtime_order, $module;
+        push @runtime_order, $module unless $module eq 'perl';
     }
 }
 close $fh;
@@ -76,9 +76,15 @@ for my $prereq (@test) {
         "$module is a declared test prerequisite" );
 }
 
-# House form of the cpanfile: the runtime requirements stand alphabetically
-# and no requirement carries the empty pin '0' - a version of '0' states
-# nothing.
+# lib/ is written with defined-or (//), which perl 5.8 cannot compile. The
+# floor stands in the runtime phase, so an older perl stops at configure time
+# (NA) instead of failing every test at compile time (FAIL).
+ok( defined $runtime{perl} && $runtime{perl} >= 5.010,
+    'the runtime requirements name perl 5.010 as the floor' );
+
+# House form of the cpanfile: the runtime module requirements stand
+# alphabetically (the perl floor stands apart, first) and no requirement
+# carries the empty pin '0' - a version of '0' states nothing.
 is_deeply( \@runtime_order, [ sort @runtime_order ],
     'the runtime requirements stand alphabetically' );
 

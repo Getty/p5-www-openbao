@@ -1,3 +1,5 @@
+requires 'perl', '5.010';
+
 requires 'Carp';
 requires 'HTTP::Tiny',    '0.080';
 requires 'JSON::MaybeXS', '1.004000';
