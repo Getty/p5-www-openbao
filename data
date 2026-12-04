@@ -1,0 +1,51 @@
+---
+claimed_at: 2026-12-04T11:43:24Z
+claimed_by: ct-1204
+class: standard
+completed: 2026-12-04T11:43:24Z
+created: 2026-12-04T09:05:08Z
+id: 17
+priority: high
+started: 2026-12-04T11:43:24Z
+status: done
+tags:
+- cpantesters
+- tests
+title: '0.003 CPAN Testers: the FAIL reports of WWW-OpenBao 0.003'
+updated: 2026-12-04T11:43:24Z
+---
+
+WWW-OpenBao 0.003 on CPAN Testers (2026-12-04): 1 FAIL, 171 PASS. The causes below are grouped by the first failing file and its first message; they are leads, not findings.
+
+Groups (count, first failing file :: first message; perl/OS):
+  1x t/00-load.t :: Bareword found where operator expected at …/WWW/OpenBao.pm line N, near "my $resp = $self->_request('POST', 'v1/auth"
+     5.8.9/linux
+
+Coordinator's reading: perl 5.8.9: `//` in lib/WWW/OpenBao.pm does not compile there. The dist declares no minimum perl; find the real floor of lib and tests and declare it (cpanfile `requires 'perl'`), so older perls get NA instead of FAIL.
+
+Commits on main since 0.003 that touch a failing test file (may already cover a cause; confirm against the reports):
+t/10-paths.t
+  b20e6a6 Use neutral names for downstream consumers in docs and tests
+  4d4688e Percent-escape KV secret paths, keep / (k11)
+t/20-request.t
+  a50eef4 Croak with method and path on a non-JSON 2xx body (k13)
+  6134ff2 Ignore a trailing slash on endpoint when building request URLs (k12)
+  6f8b8bf Write calls croak on a 404 instead of returning undef (k15)
+t/30-login-k8s.t
+  802c2c4 login_k8s croaks on a 404 instead of wiping the token (k10)
+t/40-delete-ladder.t
+  b20e6a6 Use neutral names for downstream consumers in docs and tests
+t/60-read-version.t
+  b20e6a6 Use neutral names for downstream consumers in docs and tests
+t/80-read-secret-metadata.t
+  b20e6a6 Use neutral names for downstream consumers in docs and tests
+
+Done: every cause either fixed here (test red before, green after) or shown to be fixed on main already (name the commit) or a genuine platform limit (skip with reason, only there). Full suite green.
+
+2026-12-04 09:31 WIP: cause confirmed. The single FAIL (perl 5.8.9) is defined-or (//) in lib/WWW/OpenBao.pm, which 5.8 cannot compile. perlver/Perl::MinimumVersion: lib/WWW/OpenBao.pm 5.010 (line 31, //), t/95-admin.t 5.010 (line 34), t/cpanfile.t 5.010 (line 86); every other test has no syntax floor. Decision (mine): declare requires 'perl', '5.010' rather than rewrite // for 5.8 — // is the codebase's convention (8x in lib, 2x in t, xt/live, and the SYNOPSIS teaches it), CI covers only 5.36-5.40 so a 5.8 promise would break unnoticed at the next //, and the fleet declared 5.010 for the same construct (Net::LibSSH k22, WWW::Crawl4AI). Test: t/cpanfile.t asserts the floor (red before, green after). Container proof on perl:5.10 / perl:5.8 pending a load slot.
+
+2026-12-04 09:46 WIP: floor verified. dzil build: META runtime requires perl 5.010, Makefile.PL MIN_PERL_VERSION 5.010. perl:5.10 container (5.10.1, deps via cpanm): prove -lr t 12 files / 150 tests PASS. perl:5.8 container (5.8.9, same deps): every test file dies compiling the // (today line 31; t/cpanfile.t too), and the built Makefile.PL stops with 'Perl v5.10.0 required--this is only v5.8.9' -> NA instead of FAIL. Local prove -lr t (5.40): 12 files / 150 tests PASS. t/cpanfile.t test 6 red before the cpanfile change, green after. Handing to the release-manager for the commit.
+
+2026-12-04 09:51 Also found: CI (.github/workflows) tests only perl 5.36-5.40, so the declared 5.010 floor is exercised nowhere in CI; a future 5.12+ construct would again surface only on CPAN Testers. Not fixed (out of scope).
+
+2026-12-04 09:51 Done in 625a4c3 on ct-1204: Require perl 5.10, which lib and tests are written for (k17). Single cause of the single FAIL (perl 5.8.9): defined-or in lib/WWW/OpenBao.pm. Fixed by declaring the floor (cpanfile requires 'perl', '5.010'); not on main before (no commit since 0.003 touches it). Verified: t/cpanfile.t asserts the floor, red before / green after; perl:5.10 container 12 files/150 tests PASS; perl:5.8 container: all tests die on //, built Makefile.PL stops with 'Perl v5.10.0 required' (NA); local prove -lr t 12/150 PASS; release-manager reran the suite before committing. Changes entry under {{$NEXT}}.
