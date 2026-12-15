@@ -104,8 +104,8 @@ anyone who can intercept the connection. HTTPS needs `IO::Socket::SSL` and
 ## Error handling
 
 Every request goes through one shared seam: a non-2xx response `croak`s with
-the status and response body — except `404`, which never croaks and comes
-back as a soft miss:
+the status and response body — except a `404` on a read, which comes back as
+a soft miss:
 
 - `read_secret` and `read_secret_metadata` return `undef` (KV v2 answers 404
   for an absent path *and* a soft-deleted version, so `undef` means "no

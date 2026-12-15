@@ -2,6 +2,10 @@ Revision history for WWW-OpenBao
 
 {{$NEXT}}
 
+ - The POD links to every method resolve: method headings are the bare method
+   name, the call form stands in the first line; the 404 contract says it is
+   a soft miss on reads, approle_secret_id says it returns undef
+   for an unknown role, and token names login_approle
  - Requires perl 5.10, which the module is written for: an older perl stops
    at install time instead of failing every test
  - The cpanfile names its prerequisites in house form - alphabetical and

@@ -385,7 +385,7 @@ you just want to talk to Vault/OpenBao from Perl, this is enough.
 
 Every request goes through one shared seam, and its error contract applies to
 every method: a non-2xx response C<croak>s with the status and response body,
-except C<404>, which is never a C<croak>. A C<404> comes back as a soft miss:
+except a C<404> on a read, which comes back as a soft miss:
 
 =over 4
 
@@ -433,7 +433,7 @@ C<http://127.0.0.1:8200>. A trailing slash is ignored.
 =attr token
 
 Vault token used for the C<X-Vault-Token> header. Writable — L</login_k8s>
-overwrites it on success.
+and L</login_approle> overwrite it on success.
 
 =attr kv_mount
 
@@ -487,7 +487,9 @@ Without it L<HTTP::Tiny> uses the system's CA bundle (or L<Mozilla::CA>). When
 given, the file is used B<instead of> that bundle, and it must be readable —
 otherwise every request fails. It has no effect with C<verify_ssl =E<gt> 0>.
 
-=method read_secret($path, version => $n)
+=method read_secret
+
+Signature: C<read_secret($path, version =E<gt> $n)>.
 
 The secret C<$path> of every KV method is percent-escaped per segment (the
 C</> separators stay), so keys with a space, C<?>, C<#> or C<%> work. Pass the
@@ -499,7 +501,9 @@ C<version =E<gt> $n> to read a specific earlier version instead, which appends
 C<?version=N> to the C<GET .../data/...> request. C<undef> (a soft-deleted or
 absent version both answer C<404>) still means "no readable value".
 
-=method read_secret_metadata($path, version => $n)
+=method read_secret_metadata
+
+Signature: C<read_secret_metadata($path, version =E<gt> $n)>.
 
 Returns the C<data.metadata> hashref that KV v2 returns alongside the value on
 the same C<GET .../data/...> read — the C<version> number, C<created_time>,
@@ -512,12 +516,16 @@ bare C<data.data> hashref, so callers that only want the values are
 unaffected. Note it reads the C<data/> endpoint (the metadata that
 accompanies a value read), not the C<metadata/> version-history endpoint.
 
-=method write_secret($path, \%data)
+=method write_secret
+
+Signature: C<write_secret($path, \%data)>.
 
 Writes (creates a new version of) a KV v2 secret. Returns the decoded
 response.
 
-=method delete_secret($path)
+=method delete_secret
+
+Signature: C<delete_secret($path)>.
 
 B<Delete ladder level 3 — irreversible, destroys everything.> Removes the key
 together with all of its versions and history via
@@ -528,7 +536,9 @@ of the latest (or of named) versions use L</soft_delete_secret>, reversed by
 L</undelete_secret>; to permanently destroy specific versions while keeping the
 key and its metadata use L</destroy_secret> (level 2).
 
-=method soft_delete_secret($path, @versions)
+=method soft_delete_secret
+
+Signature: C<soft_delete_secret($path, @versions)>.
 
 B<Delete ladder level 1 — reversible.> Soft-deletes KV v2 versions: they then
 read back as C<404>, but the data is retained and can be restored with
@@ -536,14 +546,18 @@ L</undelete_secret>. Called with no C<@versions> it soft-deletes the latest
 version via C<DELETE /E<lt>mountE<gt>/data/...>; called with one or more version
 numbers it soft-deletes exactly those via C<POST /E<lt>mountE<gt>/delete/...>.
 
-=method undelete_secret($path, @versions)
+=method undelete_secret
+
+Signature: C<undelete_secret($path, @versions)>.
 
 Restores versions previously soft-deleted by L</soft_delete_secret>, via
 C<POST /E<lt>mountE<gt>/undelete/...>. At least one version number is required
 (it C<croak>s otherwise). This reverses a level-1 soft delete only — it cannot
 bring back versions removed by L</destroy_secret> or L</delete_secret>.
 
-=method destroy_secret($path, @versions)
+=method destroy_secret
+
+Signature: C<destroy_secret($path, @versions)>.
 
 B<Delete ladder level 2 — irreversible.> Permanently destroys the named
 versions via C<PUT /E<lt>mountE<gt>/destroy/...>: their contents are gone for
@@ -551,18 +565,24 @@ good and cannot be undeleted. The key itself and its metadata survive, so this
 is narrower than L</delete_secret> (level 3) but just as final for the versions
 it names. At least one version number is required (it C<croak>s otherwise).
 
-=method list_secrets($path)
+=method list_secrets
+
+Signature: C<list_secrets($path)>.
 
 Returns an arrayref of keys at the given KV v2 metadata path. Empty arrayref
 if the path is missing.
 
-=method secret_exists($path)
+=method secret_exists
+
+Signature: C<secret_exists($path)>.
 
 True if the given path exists, false if it answers C<404>. Does not fetch the
 secret data. A C<403> (permission denied) or any other non-2xx C<croak>s, so a
 path the token may not see is not reported as absent.
 
-=method login_k8s(role => $role, jwt => $jwt)
+=method login_k8s
+
+Signature: C<login_k8s(role =E<gt> $role, jwt =E<gt> $jwt)>.
 
 Performs a Kubernetes ServiceAccount login. Posts to
 C<v1/auth/E<lt>k8s_auth_mountE<gt>/login>, i.e. C<v1/auth/kubernetes/login> by
@@ -603,85 +623,117 @@ gave no usable answer — a network-level failure, a C<404>, or another non-2xx
 status returned in spite of the flattening parameters. C<health> never
 C<croak>s.
 
-=method init(secret_shares => $n, secret_threshold => $n)
+=method init
+
+Signature: C<init(secret_shares =E<gt> $n, secret_threshold =E<gt> $n)>.
 
 Initialises an uninitialised server. Both arguments default to C<1>. Use
 this for dev/test only.
 
-=method unseal($key)
+=method unseal
+
+Signature: C<unseal($key)>.
 
 Submits a single unseal key share.
 
-=method enable_engine($path, $type)
+=method enable_engine
+
+Signature: C<enable_engine($path, $type)>.
 
 Mounts a secrets engine at C<$path> with the given C<$type> (e.g.
 C<kv-v2>).
 
-=method enable_auth($path, $type, %opts)
+=method enable_auth
+
+Signature: C<enable_auth($path, $type, %opts)>.
 
 Enables an auth method of the given C<$type> at C<$path> via
 C<POST v1/sys/auth/E<lt>pathE<gt>>. C<%opts> (C<description>, C<config>, ...)
 are sent along.
 
-=method write_policy($name, $hcl)
+=method write_policy
+
+Signature: C<write_policy($name, $hcl)>.
 
 Creates or replaces the ACL policy C<$name> with the policy text C<$hcl> via
 C<PUT v1/sys/policies/acl/E<lt>nameE<gt>>. Both arguments are required.
 
-=method read_policy($name)
+=method read_policy
+
+Signature: C<read_policy($name)>.
 
 Returns the text of the ACL policy C<$name>, or C<undef> if there is none.
 
-=method delete_policy($name)
+=method delete_policy
+
+Signature: C<delete_policy($name)>.
 
 Deletes the ACL policy C<$name>.
 
-=method enable_approle(%opts)
+=method enable_approle
+
+Signature: C<enable_approle(%opts)>.
 
 Enables the AppRole auth method at L</approle_auth_mount>. Shorthand for
 L</enable_auth> with type C<approle>.
 
-=method ensure_approle_role($name, %opts)
+=method ensure_approle_role
+
+Signature: C<ensure_approle_role($name, %opts)>.
 
 Creates or updates the AppRole role C<$name> with C<%opts> (e.g.
 C<token_policies>, C<token_ttl>, C<secret_id_ttl>).
 
-=method approle_role_id($name)
+=method approle_role_id
+
+Signature: C<approle_role_id($name)>.
 
 Returns the C<role_id> of the AppRole role C<$name>, or C<undef> if the role
 does not exist.
 
-=method approle_secret_id($name, %opts)
+=method approle_secret_id
 
-Issues a new C<secret_id> for the AppRole role C<$name> and returns it.
-C<%opts> (e.g. C<metadata>, C<ttl>) are sent along. Every call issues a fresh
+Signature: C<approle_secret_id($name, %opts)>.
+
+Issues a new C<secret_id> for the AppRole role C<$name> and returns it, or
+C<undef> if the role does not exist. C<%opts> (e.g. C<metadata>, C<ttl>) are sent along. Every call issues a fresh
 secret id; store it, it cannot be read back.
 
-=method login_approle(role_id => $id, secret_id => $secret)
+=method login_approle
+
+Signature: C<login_approle(role_id =E<gt> $id, secret_id =E<gt> $secret)>.
 
 Performs an AppRole login against L</approle_auth_mount>. Both arguments are
 required. On success the returned C<client_token> is stored in L</token> and
 the full C<auth> hashref is returned.
 
-=method ensure_token_role($name, %opts)
+=method ensure_token_role
+
+Signature: C<ensure_token_role($name, %opts)>.
 
 Creates or updates the token role C<$name> with C<%opts> (e.g.
 C<allowed_policies>, C<period>).
 
-=method configure_database($name, %opts)
+=method configure_database
+
+Signature: C<configure_database($name, %opts)>.
 
 Configures the connection C<$name> of the database secrets engine at
 L</database_mount> with C<%opts> (C<plugin_name>, C<connection_url>,
 C<allowed_roles>, C<username>, C<password>, ...). The engine itself is mounted
 with L</enable_engine>.
 
-=method database_role($name, %opts)
+=method database_role
+
+Signature: C<database_role($name, %opts)>.
 
 Creates or updates the database role C<$name> with C<%opts> (C<db_name>,
 C<creation_statements>, C<default_ttl>, C<max_ttl>, ...). Credentials for the
 role are then issued by L</database_credentials>.
 
-=method database_credentials($name)
+=method database_credentials
+
+Signature: C<database_credentials($name)>.
 
 Issues a fresh, short-lived credential pair for the database role C<$name>.
 Returns a hashref with C<username> and C<password> plus the lease it lives
@@ -689,17 +741,23 @@ under — C<lease_id>, C<lease_duration> and C<renewable> — or C<undef> if the
 role does not exist. Extend the lease with L</renew_lease>, end it early with
 L</revoke_lease>.
 
-=method rotate_root($name)
+=method rotate_root
+
+Signature: C<rotate_root($name)>.
 
 Rotates the root credential of the database connection C<$name>. Afterwards
 only the server knows the password: the one passed to
 L</configure_database> no longer works.
 
-=method renew_lease($lease_id, %opts)
+=method renew_lease
+
+Signature: C<renew_lease($lease_id, %opts)>.
 
 Renews the lease C<$lease_id>; C<%opts> may carry C<increment> (seconds).
 
-=method revoke_lease($lease_id)
+=method revoke_lease
+
+Signature: C<revoke_lease($lease_id)>.
 
 Revokes the lease C<$lease_id>; the credentials issued under it stop working.
 
