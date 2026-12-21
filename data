@@ -1,0 +1,21 @@
+---
+class: standard
+completed: 2026-12-21T06:36:04Z
+created: 2026-12-15T11:36:42Z
+id: 18
+priority: high
+started: 2026-12-15T11:37:31Z
+status: done
+tags:
+- release
+title: 'Release check: POD, README, requirements, perl floor, dist setup, CPAN Testers'
+updated: 2026-12-21T06:36:04Z
+---
+
+Full release check before the next CPAN release: POD and README complete and correct, cpanfile requires proven by a requires-only install (bin/smoke style), minimum perl justified by the code and the deps, dist.ini and agent setup on the current standard (fleet-housecheck clean), CPAN Testers reports of the latest release explained, Changes matches git log since the last tag. Bugs found get a red test first.
+
+2026-12-15 11:42 x
+
+2026-12-15 11:42 relcheck: commit 80b4228 on branch relcheck (note before this one was a stray test). Findings: cpanfile requires match lib/t (grep; smoke min 5.10 + 5.40 PASS, requires only). Perl floor 5.10 justified by // in lib. CPAN Testers: 3 FAILs (0.001 FreeBSD, 0.002/0.003 linux), all perl 5.8.x syntax errors - explained, fixed by the 5.10 floor (k17). fleet-housecheck clean. perl-fleet: tags 0.001-0.003 present, 0.004 pending (Getty tags). Changes covers git log 0.003... POD fix: unresolved L</method> links. Not changed: HTTP::Tiny floor 0.080 is unique in the fleet, not tied to an API need (harmless). Also found: agent text still quotes old DESCRIPTION 'no policy management'; sys/policy/approle/database names are interpolated unescaped (name with / or ? misroutes); login_k8s/login_approle on empty 2xx body would set token undef.
+
+ready for review, 80b4228
