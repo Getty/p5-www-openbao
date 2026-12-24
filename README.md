@@ -105,7 +105,21 @@ anyone who can intercept the connection. HTTPS needs `IO::Socket::SSL` and
 
 Every request goes through one shared seam: a non-2xx response `croak`s with
 the status and response body — except a `404` on a read, which comes back as
-a soft miss:
+a soft miss. Credentials and secret values the client sent are replaced by
+`[redacted]` in a quoted response body, in the usual encodings (as sent, JSON
+escaped); an echo encoded again, say by a proxy, is not recognised. A 2xx
+response that is not a JSON object is never quoted.
+
+Redirects are not followed, since the token would travel to whatever address
+the response names: a 3xx croaks with status and target (scheme, host, port).
+Set `endpoint` to the address that answers — in an HA setup a standby node may
+answer 307 with the address of the active node.
+
+Leading and repeated slashes in secret and mount paths are cleaned before
+sending; a `.` or `..` segment croaks. Reading, writing and every delete or
+undelete call also croak on an empty path or a trailing slash.
+
+The soft misses:
 
 - `read_secret` and `read_secret_metadata` return `undef` (KV v2 answers 404
   for an absent path *and* a soft-deleted version, so `undef` means "no

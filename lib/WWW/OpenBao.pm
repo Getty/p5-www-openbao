@@ -22,15 +22,39 @@ has _http          => (is => 'lazy');
 # newer versions, and neither may decide whether a token or a secret travels
 # over an unverified connection. Only a defined false verify_ssl switches it
 # off — an undef (e.g. a missing config key passed through) keeps it on.
+# max_redirect 0: HTTP::Tiny repeats the token header, and on a 303 the request
+# body, at whatever Location names, another host included.
 sub _build__http {
   my ($self) = @_;
   my %ssl;
   $ssl{SSL_ca_file} = $self->ssl_ca_file if defined $self->ssl_ca_file;
   return HTTP::Tiny->new(
-    timeout     => 10,
-    verify_SSL  => ($self->verify_ssl // 1) ? 1 : 0,
-    SSL_options => \%ssl,
+    timeout      => 10,
+    max_redirect => 0,
+    verify_SSL   => ($self->verify_ssl // 1) ? 1 : 0,
+    SSL_options  => \%ssl,
   );
+}
+
+# Vault answers a path with "//" with a 307 to the cleaned one (measured; not
+# on OpenBao), which this client does not follow. So slashes are cleaned here;
+# "." and ".." are refused rather than resolved, they would name another key.
+# keep_slash: a trailing slash means something to LIST only.
+sub _clean_path {
+  my ($self, $path, $keep_slash) = @_;
+  my @segments = grep { length } split m{/}, $path;
+  croak 'path segment "." or ".." is not allowed' if grep { /\A\.\.?\z/ } @segments;
+  my $clean = join '/', @segments;
+  $clean .= '/' if $keep_slash && @segments && $path =~ m{/\z};
+  return $clean;
+}
+
+# Where one secret is meant, an empty path or a trailing slash is refused, not
+# cleaned: "app/$name" with an empty $name must never become "app".
+sub _require_secret_path {
+  my ($self, $path) = @_;
+  croak 'secret path must not be empty or end in "/"'
+    unless defined $path && length $path && $path !~ m{/\z};
 }
 
 # KV v2 paths. The secret path is percent-escaped (UTF-8 bytes, RFC 3986
@@ -43,11 +67,112 @@ sub _kv_escape {
   $p =~ s{([^A-Za-z0-9\-._~/])}{sprintf '%%%02X', ord $1}ge;
   return $p;
 }
-sub _kv_path          { my ($self, $p) = @_; "v1/" . $self->kv_mount . "/data/"       . _kv_escape($p) }
-sub _kv_metadata_path { my ($self, $p) = @_; "v1/" . $self->kv_mount . "/metadata/"   . _kv_escape($p) }
-sub _kv_delete_path   { my ($self, $p) = @_; "v1/" . $self->kv_mount . "/delete/"     . _kv_escape($p) }
-sub _kv_undelete_path { my ($self, $p) = @_; "v1/" . $self->kv_mount . "/undelete/"   . _kv_escape($p) }
-sub _kv_destroy_path  { my ($self, $p) = @_; "v1/" . $self->kv_mount . "/destroy/"    . _kv_escape($p) }
+sub _kv {
+  my ($self, $tree, $p, $keep_slash) = @_;
+  return 'v1/' . $self->_clean_path($self->kv_mount) . "/$tree/"
+    . _kv_escape($self->_clean_path($p, $keep_slash));
+}
+sub _kv_path          { my ($self, $p) = @_; $self->_kv('data', $p) }
+sub _kv_metadata_path { my ($self, $p, $keep_slash) = @_; $self->_kv('metadata', $p, $keep_slash) }
+sub _kv_delete_path   { my ($self, $p) = @_; $self->_kv('delete', $p) }
+sub _kv_undelete_path { my ($self, $p) = @_; $self->_kv('undelete', $p) }
+sub _kv_destroy_path  { my ($self, $p) = @_; $self->_kv('destroy', $p) }
+
+# Error messages end up in logs. A server or proxy may echo the request, so
+# what this client sent as a credential or secret value is cut out of
+# everything quoted.
+my %SECRET_FIELD = map { $_ => 1 }
+  qw( bindpass client_secret jwt key password private_key secret_id token token_reviewer_jwt );
+# fields a server message has to be able to name; so are *ttl and *period
+my %HARMLESS_FIELD = map { $_ => 1 }
+  qw( allowed_policies allowed_roles db_name description plugin_name policies role
+      token_policies type username );
+
+# The password inside a database connection_url: URL form, MySQL DSN
+# (user:pass@tcp(...)) and password=... in key=value or query form, each as
+# written and URL-decoded. Too many candidates do no harm.
+sub _url_passwords {
+  my ($self, $url) = @_;
+  my @found = (
+    $url =~ m{://[^:/\@]*:([^?#]*)\@},
+    $url =~ m{://[^:/\@]*:(.*)\@}s,
+    $url =~ m{\A[^:/\@]*:(.*)\@(?:[a-z0-9]*\(|/)}s,
+    $url =~ m{(?:\A|[\s?&;])(?:password|passwd|pwd)=([^&;\s]*)}gi,
+  );
+  for my $quoted ($url =~ m{(?:\A|[\s?&;])(?:password|passwd|pwd)=('(?:\\.|[^'\\])*'|"[^"]*")}gi) {
+    my $inner = substr $quoted, 1, -1;
+    (my $plain = $inner) =~ s/\\(.)/$1/g;
+    push @found, $inner, $plain;
+  }
+  for my $password (@found) {
+    (my $decoded = $password) =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ge;
+    push @found, $decoded if $decoded ne $password;
+  }
+  return grep { !/\A\{\{.*\}\}\z/s } @found;
+}
+
+# Every string of four characters or more in a request body counts as secret,
+# however deep, unless it sits under a harmless field; credential fields count
+# at any length. Under "data" (KV values) no field is harmless. Very short
+# values are otherwise left alone, cutting every "1" would garble the message.
+sub _body_secrets {
+  my ($self, $value, $field, $kv) = @_;
+  return map { $self->_body_secrets($value->{$_}, $_, $kv || $_ eq 'data') } keys %$value
+    if ref $value eq 'HASH';
+  return map { $self->_body_secrets($_, $field, $kv) } @$value
+    if ref $value eq 'ARRAY';
+  return () if ref $value || !defined $value;
+  unless ($kv) {
+    return $value if $SECRET_FIELD{$field};
+    return () if $HARMLESS_FIELD{$field} || $field =~ /(?:ttl|period)\z/;
+  }
+  my @secrets = length $value >= 4 ? ($value) : ();
+  push @secrets, $self->_url_passwords($value) if $field eq 'connection_url';
+  return @secrets;
+}
+
+sub _sent_secrets {
+  my ($self, $body) = @_;
+  my @secrets = ($self->token);
+  push @secrets, $self->_body_secrets($body, '', 0) if $body;
+  return grep { defined && !ref && length } @secrets;
+}
+
+# Replaces each secret as sent, as a JSON string and with the \u escapes Go's
+# encoder uses for <, > and &; longest first, so no tail of one survives.
+sub _redact {
+  my ($self, $text, $body) = @_;
+  my %form;
+  for my $secret ($self->_sent_secrets($body)) {
+    my $raw = "$secret";
+    utf8::encode($raw) if utf8::is_utf8($raw);
+    my $json = substr encode_json(["$secret"]), 2, -2;
+    (my $go = $json) =~ s{([<>&])}{sprintf '\\u%04x', ord $1}ge;
+    $form{$_} = 1 for $raw, $json, $go;
+  }
+  for my $form (sort { length $b <=> length $a } keys %form) {
+    $text =~ s/\Q$form\E/[redacted]/g;
+  }
+  return $text;
+}
+
+# Scheme, host and port of a redirect target, without userinfo, path or query.
+# undef if the response names none that can be quoted.
+sub _redirect_origin {
+  my ($self, $url, $location) = @_;
+  ($location) = @$location if ref $location eq 'ARRAY';
+  return undef unless defined $location && length $location;
+  my $absolute = qr{\A([A-Za-z][A-Za-z0-9+.\-]*)://([^/?#]*)};
+  my ($scheme, $authority) = $location =~ $absolute;
+  unless (defined $scheme) {
+    ($scheme, $authority) = $url =~ $absolute;
+    $authority = $1 if $location =~ m{\A//([^/?#]*)};
+  }
+  return undef unless defined $scheme;
+  $authority =~ s/.*\@//s;
+  return undef unless $authority =~ /\A[A-Za-z0-9.\-_\[\]:%]+\z/;
+  return lc($scheme) . '://' . $authority;
+}
 
 # Core HTTP
 sub _request {
@@ -63,13 +188,30 @@ sub _request {
   }
   my $resp = $self->_http->request($method, $url, \%opts);
   return undef if $resp->{status} == 404 && !$strict;
-  croak "OpenBao $method $path: $resp->{status} $resp->{content}"
+  if ($resp->{status} =~ /\A3/) {
+    my $origin = $self->_redirect_origin($url, $resp->{headers}{location});
+    croak "OpenBao $method $path: $resp->{status} redirect to "
+      . (defined $origin
+          ? $self->_redact($origin, $body) . ' not followed; set endpoint to that'
+            . ' address if it is your server'
+          : 'an unnamed target not followed');
+  }
+  croak "OpenBao $method $path: $resp->{status} "
+    . $self->_redact($resp->{content}, $body)
     unless $resp->{success};
-  return {} unless $resp->{content};
-  my $data = eval { decode_json($resp->{content}) };
-  croak "OpenBao $method $path: $resp->{status} response is not JSON: "
-    . substr($resp->{content}, 0, 200)
-    unless defined $data;
+  return {} unless defined $resp->{content} && length $resp->{content};
+  my $data;
+  my $is_json = eval {
+    $data = JSON::MaybeXS->new(utf8 => 1, allow_nonref => 1)->decode($resp->{content});
+    1;
+  };
+  # a 2xx body may hold the secret that was asked for: describe, never quote
+  croak "OpenBao $method $path: $resp->{status} response is not JSON (Content-Type "
+    . $self->_redact($resp->{headers}{'content-type'} // 'unknown', $body)
+    . ', ' . length($resp->{content}) . ' bytes)'
+    unless $is_json;
+  croak "OpenBao $method $path: $resp->{status} response is not a JSON object"
+    unless ref $data eq 'HASH';
   return $data;
 }
 
@@ -86,6 +228,7 @@ sub _write {
 # version => 0 is honoured as a real argument, not dropped as "none".
 sub _kv_read {
   my ($self, $path, %args) = @_;
+  $self->_require_secret_path($path);
   my $kv_path = $self->_kv_path($path);
   $kv_path .= '?version=' . $args{version} if defined $args{version};
   return $self->_request('GET', $kv_path);
@@ -112,12 +255,14 @@ sub read_secret_metadata {
 # KV v2: write secret data
 sub write_secret {
   my ($self, $path, $data) = @_;
+  $self->_require_secret_path($path);
   return $self->_write('POST', $self->_kv_path($path), { data => $data });
 }
 
 # KV v2: delete secret (all versions + metadata) — ladder level 3, irreversible
 sub delete_secret {
   my ($self, $path) = @_;
+  $self->_require_secret_path($path);
   return $self->_write('DELETE', $self->_kv_metadata_path($path));
 }
 
@@ -127,6 +272,7 @@ sub delete_secret {
 # undelete_secret.
 sub soft_delete_secret {
   my ($self, $path, @versions) = @_;
+  $self->_require_secret_path($path);
   return $self->_write('POST', $self->_kv_delete_path($path), { versions => \@versions })
     if @versions;
   return $self->_write('DELETE', $self->_kv_path($path));
@@ -135,6 +281,7 @@ sub soft_delete_secret {
 # KV v2: restore soft-deleted versions (reverses soft_delete_secret)
 sub undelete_secret {
   my ($self, $path, @versions) = @_;
+  $self->_require_secret_path($path);
   croak "undelete_secret requires at least one version" unless @versions;
   return $self->_write('POST', $self->_kv_undelete_path($path), { versions => \@versions });
 }
@@ -143,6 +290,7 @@ sub undelete_secret {
 # versions via PUT destroy/. The version bytes are gone; key and metadata stay.
 sub destroy_secret {
   my ($self, $path, @versions) = @_;
+  $self->_require_secret_path($path);
   croak "destroy_secret requires at least one version" unless @versions;
   return $self->_write('PUT', $self->_kv_destroy_path($path), { versions => \@versions });
 }
@@ -150,7 +298,7 @@ sub destroy_secret {
 # KV v2: list secrets at path
 sub list_secrets {
   my ($self, $path) = @_;
-  my $resp = $self->_request('LIST', $self->_kv_metadata_path($path));
+  my $resp = $self->_request('LIST', $self->_kv_metadata_path($path, 1));
   return [] unless $resp;
   return $resp->{data}{keys} // [];
 }
@@ -169,7 +317,7 @@ sub login_k8s {
   my ($self, %args) = @_;
   my $role = $args{role} // croak "login_k8s requires 'role'";
   my $jwt  = $args{jwt}  // _read_sa_token();
-  my $resp = $self->_request('POST', 'v1/auth/' . $self->k8s_auth_mount . '/login', {
+  my $resp = $self->_request('POST', 'v1/auth/' . $self->_clean_path($self->k8s_auth_mount) . '/login', {
     role => $role, jwt => $jwt,
   });
   croak "login_k8s: auth method not mounted at " . $self->k8s_auth_mount
@@ -221,14 +369,14 @@ sub unseal {
 # Sys: enable secrets engine
 sub enable_engine {
   my ($self, $path, $type) = @_;
-  return $self->_write('POST', "v1/sys/mounts/$path", { type => $type });
+  return $self->_write('POST', 'v1/sys/mounts/' . $self->_clean_path($path), { type => $type });
 }
 
 # Sys: enable an auth method. %opts ride along in the body (description,
 # config, ...); type is always the one named here.
 sub enable_auth {
   my ($self, $path, $type, %opts) = @_;
-  return $self->_write('POST', "v1/sys/auth/$path", { %opts, type => $type });
+  return $self->_write('POST', 'v1/sys/auth/' . $self->_clean_path($path), { %opts, type => $type });
 }
 
 # Sys: ACL policies
@@ -251,7 +399,7 @@ sub delete_policy {
 }
 
 # Auth: AppRole
-sub _approle_path { my ($self, $p) = @_; 'v1/auth/' . $self->approle_auth_mount . "/$p" }
+sub _approle_path { my ($self, $p) = @_; 'v1/auth/' . $self->_clean_path($self->approle_auth_mount) . "/$p" }
 
 sub enable_approle {
   my ($self, %opts) = @_;
@@ -295,7 +443,7 @@ sub ensure_token_role {
 }
 
 # Database secrets engine: connections, roles, dynamic credentials, rotation
-sub _database_path { my ($self, $p) = @_; 'v1/' . $self->database_mount . "/$p" }
+sub _database_path { my ($self, $p) = @_; 'v1/' . $self->_clean_path($self->database_mount) . "/$p" }
 
 sub configure_database {
   my ($self, $name, %opts) = @_;
@@ -385,7 +533,17 @@ you just want to talk to Vault/OpenBao from Perl, this is enough.
 
 Every request goes through one shared seam, and its error contract applies to
 every method: a non-2xx response C<croak>s with the status and response body,
-except a C<404> on a read, which comes back as a soft miss:
+except a C<404> on a read, which comes back as a soft miss, and a redirect, see
+L</Redirects>. Should the body echo what the client sent as a credential or
+secret value (the token, JWT, C<secret_id>, passwords, unseal keys, the
+password in a C<connection_url>, other strings of four characters or more in a
+request body apart from a few descriptive fields), the value is replaced by
+C<[redacted]> in the usual encodings: as sent, JSON escaped, and for the URL
+password also URL decoded. An echo that was encoded again, say by a proxy, is
+not recognised. A 2xx response that is not a JSON object croaks without the
+body.
+
+The soft misses are:
 
 =over 4
 
@@ -425,10 +583,21 @@ and L<Net::SSLeay>, which L<HTTP::Tiny> loads on demand; they are not
 dependencies of this distribution, so a plain C<http://> setup installs
 without them.
 
+=head2 Redirects
+
+The client follows no redirect: the token, and with a login the credentials,
+would travel to whatever address the response names. A C<3xx> response
+C<croak>s with the status and the target's scheme, host and port; set
+L</endpoint> to that address if it is your server. In an HA setup an OpenBao or
+Vault standby node may answer C<307> with the address of the active node
+(when it does not forward the request itself), so point L</endpoint> at the
+active node or at an address that always reaches it.
+
 =attr endpoint
 
 Required. Base URL of the Vault/OpenBao server, e.g.
-C<http://127.0.0.1:8200>. A trailing slash is ignored.
+C<http://127.0.0.1:8200>. A trailing slash is ignored. Redirects are not
+followed, so this has to be the address that answers, see L</Redirects>.
 
 =attr token
 
@@ -494,6 +663,15 @@ Signature: C<read_secret($path, version =E<gt> $n)>.
 The secret C<$path> of every KV method is percent-escaped per segment (the
 C</> separators stay), so keys with a space, C<?>, C<#> or C<%> work. Pass the
 plain key; an already escaped path would be escaped a second time.
+
+Slashes are cleaned before sending, in secret paths and mount paths alike:
+leading ones are dropped and repeated ones become one, so C</app> and C<a//b>
+mean C<app> and C<a/b>. A segment C<.> or C<..> C<croak>s, nothing is sent.
+
+Where one secret is meant - reading, writing, soft-deleting, undeleting,
+destroying and deleting - an empty path or a trailing slash C<croak>s as well,
+so C<"app/$name"> with an empty C<$name> never hits C<app>. L</list_secrets>
+keeps a trailing slash, L</secret_exists> ignores it.
 
 Returns the C<data.data> hashref for a KV v2 secret, or C<undef> if the path
 does not exist. By default it reads the latest version; pass
@@ -619,7 +797,8 @@ C<uninitcode>.
 
 Because of this, a sealed, uninitialised or standby server yields an
 inspectable hashref rather than C<undef>. C<undef> means only that the server
-gave no usable answer — a network-level failure, a C<404>, or another non-2xx
+gave no usable answer — a network-level failure, a C<404>, a redirect, or
+another non-2xx
 status returned in spite of the flattening parameters. C<health> never
 C<croak>s.
 

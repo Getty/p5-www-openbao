@@ -84,7 +84,9 @@ runtime dependency needs a reason bigger than "it would be tidier".
 `prove -lr t` — recursive; `t/` is flat today, keep `-r` so a future subdirectory is never
 silently skipped.
 
-**The suite never touches the network.** No live OpenBao, no k8s, not even localhost. The
+**The suite never leaves the machine.** No live OpenBao, no k8s. The one exception to
+"stub, no sockets" is behaviour decided inside HTTP::Tiny (redirects, `t/96-redirects.t`):
+such a test forks its own servers on 127.0.0.1 and skips without `fork` or a loopback socket. The
 existing tests cover construction and path building. To exercise request/response
 behaviour, intercept at the `_http` attribute — it is `lazy`, so a test can pass a stub
 object answering `request()` with a canned `{ status, success, content }` hashref, which
@@ -104,7 +106,8 @@ error handling. Those repositories are not part of this checkout — you cannot 
 here and must not edit them from here. The only legal channel is a karr ticket on their
 own board, naming the changed contract and the call sites that rely on it.
 
-**The stub is the seam, and the seam is why the suite is offline.** `_http` is lazy, so a
+**The stub is the seam, and the seam is why the suite is offline.** (Exception: local
+servers on 127.0.0.1, see Tests.) `_http` is lazy, so a
 test can hand it an object whose `request()` returns a canned `{ status, success, content }`
 hashref. That is the whole test strategy: intercept at `_http`, never at the network. A
 behaviour that cannot be reached that way is reported as such, not shipped as a test that

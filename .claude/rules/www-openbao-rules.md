@@ -30,9 +30,10 @@ the `_request` seam, the croak/undef error contract, the dependency set, tests. 
 - **Consumers.** Downstream applications wrap this client. A change to the croak/undef contract
   or to what `delete_secret` deletes lands in their error handling, not in ours — ticket
   them, never edit those repos from this one.
-- **The suite is offline by construction and must stay that way.** No live OpenBao, no k8s,
-  not even localhost. `_http` is lazy precisely so it can be stubbed. A test that needs a
-  running server is a release blocker, not a coverage win.
+- **The suite is offline by construction and must stay that way.** No live OpenBao, no k8s.
+  `_http` is lazy precisely so it can be stubbed. A test that needs a running server is a
+  release blocker, not a coverage win. The one exception: what only HTTP::Tiny itself decides
+  (redirects) is tested against throwaway servers the test forks on 127.0.0.1.
 - **`delete_secret` is the irreversible one.** It hits `metadata/`, removing the key and
   every version. Anything that touches it — code, POD, or a test's expectations — is
   handling a data-loss path; treat it accordingly.
