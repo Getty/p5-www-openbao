@@ -1,0 +1,15 @@
+---
+class: standard
+completed: 2026-12-24T14:44:52Z
+created: 2026-12-24T01:53:18Z
+id: 20
+priority: low
+started: 2026-12-24T09:01:41Z
+status: done
+title: 'Error messages: keep *_type fields readable, replace all values in one pass'
+updated: 2026-12-24T14:44:52Z
+---
+
+credential_type, token_type and key_type belong to the harmless keys. Replace the sent values with one alternation instead of one pass per value (10000 values take 27 s, and a short value can cut into [redacted]). Cover the MySQL DSN without parentheses and a URL with an @ in the path.
+
+Worktree .claude/worktrees/nacht, uncommittet. prove -lr t: 14 Dateien PASS. Abweichung: Muster begrenzter Größe statt einer Alternation (Perl: 28 s bzw. regexp memory corruption).
