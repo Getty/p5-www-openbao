@@ -1,0 +1,19 @@
+---
+class: standard
+completed: 2026-12-24T01:53:11Z
+created: 2026-12-24T01:10:16Z
+id: 19
+priority: high
+started: 2026-12-24T01:10:53Z
+status: done
+title: 'Client: refuse redirects'
+updated: 2026-12-24T01:53:11Z
+---
+
+The client does not follow HTTP redirects; a 3xx answer croaks with status and target origin. Error messages carry no body content that may hold secrets.
+
+Tree ready, not committed. Redirects are refused (max_redirect 0, 3xx croaks); error messages describe non-JSON bodies and redact sent credentials. prove -lr t: 280 tests pass. Open: review; new t/96-redirects.t opens loopback sockets (house rule says offline suite).
+
+Read, write and delete calls refuse an empty path or a trailing slash. prove -lr t: 388 pass. Not done: the loopback exception in CLAUDE.md and the worker agent file, a worker does not change those on an agent message.
+
+Review rework done: redaction walks the whole body, connection_url passwords in URL, MySQL DSN and key=value form; non-object JSON croaks; POD/README/Changes wording. prove -lr t: 422 pass. CLAUDE.md and agent files untouched.
