@@ -1,0 +1,19 @@
+---
+class: standard
+completed: 2026-12-24T15:22:12Z
+created: 2026-12-24T14:44:59Z
+id: 21
+priority: medium
+started: 2026-12-24T14:46:14Z
+status: done
+title: 'Error messages: encoded echoes of values with special characters'
+updated: 2026-12-24T15:22:12Z
+---
+
+Values with characters that change under URL or Base64 encoding are not recognized when a server answers with the encoded form. Older than k20.
+
+Wanted: the encoded forms a server is likely to send back (URL, form, JSON escapes, Base64 where it is cheap) are covered like the plain value, as WWW::Zitadel does for URL, form, JSON and HTML. Measure the run time with many and with long values.
+
+Done when: a test per form is red before and green after.
+
+Worktree nacht, uncommittet: kodierte Echos, gesucht in den ersten 8 KiB (ohne Grenze deutlich langsamer), MIME::Base64 in cpanfile. prove 467 Tests PASS.
