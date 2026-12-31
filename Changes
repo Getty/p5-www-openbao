@@ -1,5 +1,7 @@
 Revision history for WWW-OpenBao
 
+{{$NEXT}}
+
 0.004     2026-12-31 14:36:27Z
 
  - SECURITY: the client no longer follows HTTP redirects. Versions 0.001 to
